@@ -133,6 +133,27 @@ def _hemisphere_encode(
     return nx_u8, ny_u8, int((flip < 0).sum()), ~missing
 
 
+def _replace_when_complete(output: Path, write) -> None:
+    """Run `write` into <output>.partial and move the result to `output` only once it has returned,
+    i.e. once both the channel data and preprocess_params (the layout the loaders check) are on disk.
+
+    A run that fails or is interrupted leaves an existing `output` exactly as it was, so a saved
+    manifest keeps reading the previous, consistent volume instead of a half-written one whose slot 4
+    may hold a different channel. A failed run's .partial directory is removed on the next run.
+    """
+    partial = output.with_name(output.name + ".partial")
+    previous = output.with_name(output.name + ".previous")
+    for stale in (partial, previous):
+        if stale.exists():
+            shutil.rmtree(stale)
+    write(partial)
+    if output.exists():
+        output.rename(previous)
+    partial.rename(output)
+    if previous.exists():
+        shutil.rmtree(previous)
+
+
 def _channel_stack(cos_ch, grad_mag_ch, nx_ch, ny_ch, pred_dt_ch, nvalid_ch):
     """Channel arrays and names in file order. normal_valid is always LAST: existing manifests list
     [cos, grad_mag, nx, ny(, pred_dt)], and those indices must keep meaning the same thing."""
@@ -200,14 +221,17 @@ def _write_lasagna_zarr(
 
     out_vol = np.stack(channels, axis=0)  # (C, Z, Y, X)
 
-    arr = ZarrWriter.create(output, shape=out_vol.shape, chunks=(1, chunk_size, chunk_size, chunk_size),
-                            dtype=np.uint8, overwrite=True)
-    arr[:] = out_vol
-    arr.attrs["preprocess_params"] = {
-        "scaledown": step,
-        "channels": channel_names,
-        "grad_mag_encode_scale": float(density),
-    }
+    def write(path: Path) -> None:
+        arr = ZarrWriter.create(path, shape=out_vol.shape, chunks=(1, chunk_size, chunk_size, chunk_size),
+                                dtype=np.uint8, overwrite=True)
+        arr[:] = out_vol
+        arr.attrs["preprocess_params"] = {
+            "scaledown": step,
+            "channels": channel_names,
+            "grad_mag_encode_scale": float(density),
+        }
+
+    _replace_when_complete(Path(output), write)
     print(
         f"{TAG} lasagna zarr written: {output}  shape={out_vol.shape}  "
         f"pred voxels={int(mask.sum())}",

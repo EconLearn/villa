@@ -266,5 +266,40 @@ class MetadataTest(unittest.TestCase):
 			)
 
 
+class ReplaceWhenCompleteTest(unittest.TestCase):
+	"""An interrupted regeneration must leave the previous volume readable (villa-review on e2c69fc)."""
+
+	def _volume(self, root: str, tag: str):
+		import pathlib
+		out = pathlib.Path(root) / "normals.zarr"
+		out.mkdir()
+		(out / "layout").write_text(tag)
+		return out
+
+	def test_failed_write_leaves_the_previous_volume_untouched(self) -> None:
+		import tempfile
+		from labels_to_lasagna_normals import _replace_when_complete
+		with tempfile.TemporaryDirectory() as root:
+			out = self._volume(root, "cos,grad_mag,nx,ny,pred_dt")
+
+			def crash_before_metadata(path):
+				path.mkdir()
+				(path / "data").write_text("half of the new channels")
+				raise KeyboardInterrupt
+
+			with self.assertRaises(KeyboardInterrupt):
+				_replace_when_complete(out, crash_before_metadata)
+			self.assertEqual((out / "layout").read_text(), "cos,grad_mag,nx,ny,pred_dt")
+			self.assertFalse((out / "data").exists())
+
+			def complete(path):
+				path.mkdir()
+				(path / "layout").write_text("cos,grad_mag,nx,ny,normal_valid")
+
+			_replace_when_complete(out, complete)   # the next run clears the stale .partial and swaps in
+			self.assertEqual((out / "layout").read_text(), "cos,grad_mag,nx,ny,normal_valid")
+			self.assertEqual(sorted(p.name for p in out.parent.iterdir()), ["normals.zarr"])
+
+
 if __name__ == "__main__":
 	unittest.main()
