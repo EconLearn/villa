@@ -139,13 +139,20 @@ def _replace_when_complete(output: Path, write) -> None:
 
     A run that fails or is interrupted leaves an existing `output` exactly as it was, so a saved
     manifest keeps reading the previous, consistent volume instead of a half-written one whose slot 4
-    may hold a different channel. A failed run's .partial directory is removed on the next run.
+    may hold a different channel. The one moment `output` is absent is between the two renames below;
+    the complete old volume is then at <output>.previous, and the next run (whether it succeeds or
+    fails) first moves it back to `output`. <output>.previous is deleted only while a complete
+    `output` exists, so the last complete volume is never deleted before its replacement is in place.
     """
     partial = output.with_name(output.name + ".partial")
     previous = output.with_name(output.name + ".previous")
-    for stale in (partial, previous):
-        if stale.exists():
-            shutil.rmtree(stale)
+    if previous.exists():
+        if output.exists():
+            shutil.rmtree(previous)          # the swap finished; only the cleanup was missed
+        else:
+            previous.rename(output)          # stopped between the renames: restore before anything else
+    if partial.exists():
+        shutil.rmtree(partial)               # never complete: it is only moved to `output` once write() returns
     write(partial)
     if output.exists():
         output.rename(previous)

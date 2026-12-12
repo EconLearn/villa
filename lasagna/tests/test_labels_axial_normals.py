@@ -301,5 +301,52 @@ class ReplaceWhenCompleteTest(unittest.TestCase):
 			self.assertEqual(sorted(p.name for p in out.parent.iterdir()), ["normals.zarr"])
 
 
+	def test_a_stop_between_the_renames_is_restored_even_if_the_retry_fails(self) -> None:
+		import pathlib, tempfile
+		from labels_to_lasagna_normals import _replace_when_complete
+		with tempfile.TemporaryDirectory() as root:
+			out = pathlib.Path(root) / "normals.zarr"
+			# state after `output.rename(previous)` and before `partial.rename(output)`
+			prev = self._volume(root, "cos,grad_mag,nx,ny,pred_dt").rename(out.with_name("normals.zarr.previous"))
+			part = out.with_name("normals.zarr.partial")
+			part.mkdir()
+			(part / "layout").write_text("cos,grad_mag,nx,ny,normal_valid")
+			self.assertFalse(out.exists())
+
+			def crash(path):
+				path.mkdir()
+				raise KeyboardInterrupt
+
+			with self.assertRaises(KeyboardInterrupt):
+				_replace_when_complete(out, crash)
+			self.assertEqual((out / "layout").read_text(), "cos,grad_mag,nx,ny,pred_dt")
+			self.assertFalse(prev.exists())
+
+			def complete(path):
+				path.mkdir()
+				(path / "layout").write_text("cos,grad_mag,nx,ny,normal_valid")
+
+			_replace_when_complete(out, complete)
+			self.assertEqual((out / "layout").read_text(), "cos,grad_mag,nx,ny,normal_valid")
+			self.assertEqual(sorted(p.name for p in out.parent.iterdir()), ["normals.zarr"])
+
+	def test_a_finished_swap_with_missed_cleanup_keeps_the_new_volume(self) -> None:
+		import tempfile
+		from labels_to_lasagna_normals import _replace_when_complete
+		with tempfile.TemporaryDirectory() as root:
+			out = self._volume(root, "new")
+			old = out.with_name("normals.zarr.previous")
+			old.mkdir()
+			(old / "layout").write_text("old")
+
+			def crash(path):
+				raise KeyboardInterrupt
+
+			with self.assertRaises(KeyboardInterrupt):
+				_replace_when_complete(out, crash)
+			self.assertEqual((out / "layout").read_text(), "new")
+			self.assertFalse(old.exists())
+
+
 if __name__ == "__main__":
 	unittest.main()
