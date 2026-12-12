@@ -239,14 +239,22 @@ class MetadataTest(unittest.TestCase):
 			zarr_path="grad_mag.zarr", shape=(4, 4, 4), attrs=unreadable,
 		)
 
-	def test_flat_array_with_unreadable_metadata_is_unchecked(self) -> None:
+	def _unreadable_flat(self, declared: list[str]) -> None:
 		def unreadable():
 			raise PermissionError("HTTP 403 on .zattrs")
 		fit_data._validate_group_zarr_shape(
 			vol=types.SimpleNamespace(base_shape_zyx=None), group_name="labels",
-			group=types.SimpleNamespace(channels=["cos", "grad_mag", "nx", "ny", "pred_dt"], scaledown=1),
+			group=types.SimpleNamespace(channels=declared, scaledown=1),
 			zarr_path="normals.zarr", shape=(5, 4, 4, 4), attrs=unreadable,
 		)
+
+	def test_flat_array_with_unreadable_metadata_stops_when_slot_4_is_declared(self) -> None:
+		for declared in (["cos", "grad_mag", "nx", "ny", "pred_dt"], ["cos", "grad_mag", "nx", "ny", "normal_valid"]):
+			with self.assertRaisesRegex(ValueError, r"could not be read \(PermissionError: HTTP 403"):
+				self._unreadable_flat(declared)
+
+	def test_flat_array_with_unreadable_metadata_loads_its_first_four_channels(self) -> None:
+		self._unreadable_flat(["cos", "grad_mag", "nx", "ny"])
 
 	def test_lazy_metadata_is_still_checked(self) -> None:
 		with self.assertRaisesRegex(ValueError, "--no-pred-dt"):

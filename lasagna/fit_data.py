@@ -338,21 +338,30 @@ def _check_flat_group_channels(*, group_name: str, group: object, zarr_path: str
 	"""A flat CZYX array written by labels_to_lasagna_normals.py records its channel order in
 	preprocess_params.channels. Both loaders read channels by the manifest's positions, so a manifest
 	must name the same channels in the same slots: either the whole recorded list or a leading part
-	of it (a manifest saved before normal_valid was appended). Arrays that record nothing, or whose
-	metadata cannot be read, are not checked. `attrs` may be a callable so that per-channel 3D arrays
-	never touch their metadata.
+	of it (a manifest saved before normal_valid was appended). Arrays that record nothing are not
+	checked. `attrs` may be a callable so that per-channel 3D arrays never touch their metadata.
+	If the metadata cannot be read, the layout is unknown: slots 0-3 (cos, grad_mag, nx, ny) are the
+	same in every layout, but slot 4 is pred_dt or normal_valid depending on --no-pred-dt, so a
+	manifest that declares more than four channels stops with the read error.
 	"""
+	declared = [str(c) for c in getattr(group, "channels", [])]
 	try:
 		if callable(attrs):
 			attrs = attrs()
 		params = attrs.get("preprocess_params") if attrs is not None else None
-	except Exception:
-		return
+	except Exception as exc:
+		if len(declared) <= 4:
+			return
+		raise ValueError(
+			f"manifest group {group_name!r} declares channels {declared} for {zarr_path}, but that array's "
+			f"metadata could not be read ({type(exc).__name__}: {exc}). Slot 4 holds pred_dt or normal_valid "
+			f"depending on how the array was written, so it cannot be read by position safely. Make the array's "
+			f".zattrs readable, or declare only its first four channels {declared[:4]}."
+		) from exc
 	written = params.get("channels") if isinstance(params, dict) else None
 	if not isinstance(written, (list, tuple)) or not written:
 		return
 	written = [str(c) for c in written]
-	declared = [str(c) for c in getattr(group, "channels", [])]
 	if declared == written[: len(declared)]:
 		return
 	raise ValueError(
