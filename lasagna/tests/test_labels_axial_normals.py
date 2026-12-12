@@ -348,5 +348,18 @@ class ReplaceWhenCompleteTest(unittest.TestCase):
 			self.assertFalse(old.exists())
 
 
+	def test_a_retry_that_fails_before_writing_still_restores_the_volume(self) -> None:
+		import pathlib, tempfile
+		import labels_to_lasagna_normals as conv
+		with tempfile.TemporaryDirectory() as root:
+			out = pathlib.Path(root) / "normals.zarr"
+			self._volume(root, "cos,grad_mag,nx,ny,pred_dt").rename(out.with_name("normals.zarr.previous"))
+			with self.assertRaises(Exception):     # the label TIFF does not exist: fails while reading input
+				conv.main(["--input", str(pathlib.Path(root) / "missing.tif"), "--work-dir", str(pathlib.Path(root) / "work"),
+						   "--output", str(out)])
+			self.assertEqual((out / "layout").read_text(), "cos,grad_mag,nx,ny,pred_dt")
+			self.assertFalse(out.with_name("normals.zarr.previous").exists())
+
+
 if __name__ == "__main__":
 	unittest.main()

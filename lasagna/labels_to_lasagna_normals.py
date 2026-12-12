@@ -133,6 +133,21 @@ def _hemisphere_encode(
     return nx_u8, ny_u8, int((flip < 0).sum()), ~missing
 
 
+def _restore_interrupted_output(output: Path) -> Path:
+    """Undo a run that stopped between the two renames in _replace_when_complete.
+
+    main() calls this before any preprocessing, so even a retry that fails while reading its input
+    leaves the last complete volume back at the path saved manifests use. Returns <output>.previous.
+    """
+    previous = output.with_name(output.name + ".previous")
+    if previous.exists():
+        if output.exists():
+            shutil.rmtree(previous)          # the swap finished; only the cleanup was missed
+        else:
+            previous.rename(output)          # stopped between the renames: put the old volume back
+    return previous
+
+
 def _replace_when_complete(output: Path, write) -> None:
     """Run `write` into <output>.partial and move the result to `output` only once it has returned,
     i.e. once both the channel data and preprocess_params (the layout the loaders check) are on disk.
@@ -145,12 +160,7 @@ def _replace_when_complete(output: Path, write) -> None:
     `output` exists, so the last complete volume is never deleted before its replacement is in place.
     """
     partial = output.with_name(output.name + ".partial")
-    previous = output.with_name(output.name + ".previous")
-    if previous.exists():
-        if output.exists():
-            shutil.rmtree(previous)          # the swap finished; only the cleanup was missed
-        else:
-            previous.rename(output)          # stopped between the renames: restore before anything else
+    previous = _restore_interrupted_output(output)
     if partial.exists():
         shutil.rmtree(partial)               # never complete: it is only moved to `output` once write() returns
     write(partial)
@@ -275,6 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     input_path = Path(args.input)
     work_dir = Path(args.work_dir)
     output_path = Path(args.output)
+    _restore_interrupted_output(output_path)   # before anything that can fail
     work_dir.mkdir(parents=True, exist_ok=True)
 
     binary_zarr_path = work_dir / "binary.zarr"
